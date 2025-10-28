@@ -4,6 +4,13 @@ export interface TestOrder {
   orderNumber: string
   customerName?: string
   customerEmail?: string
+  customerAddress?: {
+    street: string
+    city: string
+    state: string
+    zip: string
+    country: string
+  }
   deliveredDate: string
   productName?: string
   productType: string
