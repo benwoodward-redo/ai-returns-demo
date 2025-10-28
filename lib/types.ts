@@ -2,6 +2,8 @@
 
 export interface TestOrder {
   orderNumber: string
+  customerName?: string
+  customerEmail?: string
   deliveredDate: string
   productName?: string
   productType: string

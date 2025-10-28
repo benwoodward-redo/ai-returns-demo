@@ -30,8 +30,18 @@
 @layer base {
   * {
     @apply border-border;
+    box-sizing: border-box;
   }
   body {
     @apply bg-background text-foreground;
+  }
+}
+
+/* Ensure mobile content stays within 375px container */
+@layer utilities {
+  .mobile-container * {
+    word-wrap: break-word;
+    overflow-wrap: break-word;
+    max-width: 100%;
   }
 }

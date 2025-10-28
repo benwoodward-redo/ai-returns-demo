@@ -4,13 +4,23 @@ import { TestOrder, PortalUISettings } from './types'
 // Simple demo order that always passes all checks
 export const demoOrder: TestOrder = {
   orderNumber: 'ORD-2025-001',
+
+  customerName: 'Missy Crook',
+  customerEmail: 'missycrook@gmail.com',
+  customerAddress: {
+    street: '215 Joseph Lane',
+    city: 'Bremen',
+    state: 'Georgia',
+    zip: '30110',
+    country: 'United States'
+  },
   deliveredDate: new Date(Date.now() - 5 * 24 * 60 * 60 * 1000).toISOString().split('T')[0], // 5 days ago
-  productName: 'Classic Comfort T-Shirt',
+  productName: 'Power Bra®',
   productType: 'apparel',
-  productTags: ['cotton', 'casual'],
-  productCollections: ['summer-collection'],
-  sku: 'TSHIRT-BLK-M',
-  price: 49.99,
+  productTags: ['activewear', 'support'],
+  productCollections: ['forme-essentials'],
+  sku: 'POWER-BRA-ECR-M',
+  price: 145.96,
   paymentMethod: 'credit_card'
 }
 
@@ -93,9 +103,9 @@ export const demoFlowNodes: Node[] = [
           },
           {
             text: 'Damaged or defective',
-            requiresPhoto: true,
-            requiresDescription: true,
-            nextStep: 'node_7'
+            requiresPhoto: false,
+            requiresDescription: false,
+            nextStep: 'node_9'
           },
           {
             text: 'Changed my mind',
@@ -296,19 +306,18 @@ export const demoFlowEdges: Edge[] = [
     target: 'node_9',
     label: 'Other'
   },
+  {
+    id: 'edge_11',
+    source: 'node_4',
+    target: 'node_9',
+    label: 'Damaged or defective'
+  },
   // Product recommendation to approved
   {
     id: 'edge_14',
     source: 'node_9',
     target: 'node_5',
     label: ''
-  },
-  // Damaged/defective to photo upload
-  {
-    id: 'edge_11',
-    source: 'node_4',
-    target: 'node_7',
-    label: 'Damaged or defective'
   },
   // Photo upload to description
   {
@@ -328,6 +337,7 @@ export const demoFlowEdges: Edge[] = [
 
 // Demo portal UI settings
 export const demoPortalSettings: PortalUISettings = {
+  logoUrl: '/forme_r__logo.svg',
   loginHeading: 'Welcome Back',
   loginSubheading: 'Start your return by entering your order details',
   loginHeadingFontSize: '32',

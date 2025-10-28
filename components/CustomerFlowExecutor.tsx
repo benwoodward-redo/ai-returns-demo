@@ -29,7 +29,7 @@ export default function CustomerFlowExecutor({
   const engagementStartRef = useRef<number | null>(null)
   const [startNodeId, setStartNodeId] = useState<string | null>(null)
   const [showCustomerView, setShowCustomerView] = useState(false)
-  const [currentView, setCurrentView] = useState<FlowView>('login')
+  const [currentView, setCurrentView] = useState<FlowView>('order-details')
   const [isPageTransitioning, setIsPageTransitioning] = useState(false)
   const [currentNodeId, setCurrentNodeId] = useState<string | null>(null)
   const [flowHistory, setFlowHistory] = useState<string[]>([])
@@ -52,6 +52,8 @@ export default function CustomerFlowExecutor({
   // Product exchange recommendation states
   const [selectedExchangeColor, setSelectedExchangeColor] = useState<string | null>(null)
   const [selectedExchangeSize, setSelectedExchangeSize] = useState<string | null>(null)
+  const [generatedDescription, setGeneratedDescription] = useState<string | null>(null)
+  const [isLoadingDescription, setIsLoadingDescription] = useState(false)
   
   // Address states
   const [isEditingReturnAddress, setIsEditingReturnAddress] = useState(false)
@@ -107,12 +109,113 @@ export default function CustomerFlowExecutor({
     setPhotoUploaded(false)
     setSelectedExchangeColor(null)
     setSelectedExchangeSize(null)
+    setGeneratedDescription(null)
+    setIsLoadingDescription(false)
   }, [currentNodeId])
 
   // Reset refund banner when method changes
   useEffect(() => {
     setRefundBannerDismissed(false)
   }, [selectedMethod])
+
+  // Fetch AI-generated description for product exchange recommendation with streaming
+  const hasFetchedForNode = useRef<string | null>(null)
+  
+  useEffect(() => {
+    const currentNode = flowNodes.find(n => n.id === currentNodeId)
+    
+    // Skip if not the right node type or already fetched for this node
+    if (currentNode?.type !== 'product_exchange_recommendation') {
+      return
+    }
+    
+    // Use a unique key combining node ID and return reason to prevent duplicate fetches
+    const fetchKey = `${currentNodeId}-${collectedData.returnReason || 'none'}`
+    if (hasFetchedForNode.current === fetchKey) {
+      console.log('Already fetched for this combination, skipping')
+      return
+    }
+    
+    console.log('✅ Starting AI description fetch for:', fetchKey)
+    hasFetchedForNode.current = fetchKey
+    
+    const config = (currentNode.data?.config || {}) as any
+    const currentProduct = config.currentProduct
+    const returnReason = collectedData.returnReason || 'not specified'
+    
+    setIsLoadingDescription(true)
+    setGeneratedDescription('')
+    
+    const abortController = new AbortController()
+    
+    const processStream = async () => {
+      try {
+        console.log('Fetching recommendation with:', { 
+          productName: currentProduct?.name || 'Power Bra®',
+          returnReason
+        })
+        
+        const response = await fetch('/api/generate-recommendation', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ 
+            productName: currentProduct?.name || 'Power Bra®',
+            returnReason
+          }),
+          signal: abortController.signal
+        })
+        
+        if (!response.ok) throw new Error('Failed to fetch')
+        
+        const reader = response.body?.getReader()
+        const decoder = new TextDecoder()
+        let fullText = ''
+        
+        if (reader) {
+          // Hide loading spinner as soon as we start receiving data
+          setIsLoadingDescription(false)
+          
+          while (true) {
+            const { done, value } = await reader.read()
+            if (done) break
+            
+            const chunk = decoder.decode(value)
+            const lines = chunk.split('\n').filter(line => line.trim() !== '')
+            
+            for (const line of lines) {
+              if (line.startsWith('data: ')) {
+                try {
+                  const data = JSON.parse(line.slice(6))
+                  if (data.token) {
+                    fullText += data.token
+                    setGeneratedDescription(fullText)
+                    // Small delay for typewriter effect
+                    await new Promise(resolve => setTimeout(resolve, 20))
+                  }
+                } catch (e) {
+                  // Skip invalid JSON
+                }
+              }
+            }
+          }
+        } else {
+          setIsLoadingDescription(false)
+        }
+      } catch (error: any) {
+        if (error.name === 'AbortError') return
+        console.error('Error fetching description:', error)
+        const recommendedProduct = config.recommendedProduct
+        setGeneratedDescription(recommendedProduct?.description || 'Our highest-support posture-correcting bra.')
+        setIsLoadingDescription(false)
+      }
+    }
+    
+    processStream()
+    
+    return () => {
+      abortController.abort()
+    }
+  }, [currentNodeId, collectedData.returnReason])
 
   // Auto-skip nodes that don't require user interaction
   useEffect(() => {
@@ -365,10 +468,10 @@ export default function CustomerFlowExecutor({
 
   // Render current node based on type
   const renderCurrentNode = () => {
-    if (!currentNodeId) return <div>Loading...</div>
+    if (!currentNodeId) return <div className="flex items-center justify-center h-full w-full min-h-[400px]">Loading...</div>
     
     const currentNode = flowNodes.find(n => n.id === currentNodeId)
-    if (!currentNode) return <div>Node not found</div>
+    if (!currentNode) return <div className="flex items-center justify-center h-full w-full min-h-[400px]">Node not found</div>
     
     const nodeType = currentNode.type
     const nodeData = currentNode.data || {}
@@ -393,7 +496,7 @@ export default function CustomerFlowExecutor({
       case 'return_claim':
         // Auto-skip return_claim nodes (handled by useEffect)
         return (
-          <div className="text-center p-8">
+          <div className="flex items-center justify-center h-full w-full min-h-[400px]">
             <p className="text-gray-600">Processing...</p>
           </div>
         )
@@ -402,14 +505,14 @@ export default function CustomerFlowExecutor({
         // Auto-evaluate condition nodes (handled by useEffect)
         // Note: Eligibility is now handled as multiple_choice type
         return (
-          <div className="text-center p-8">
-            <div className="mb-4">
-              <svg className="animate-spin h-8 w-8 mx-auto text-gray-400" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+          <div className="flex items-center justify-center h-full w-full min-h-[400px]">
+            <div className="flex flex-col items-center gap-4">
+              <svg className="animate-spin h-8 w-8 text-gray-400" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
                 <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
                 <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
               </svg>
+              <p className="text-gray-600">Evaluating condition...</p>
             </div>
-            <p className="text-gray-600">Evaluating condition...</p>
           </div>
         )
       
@@ -436,18 +539,20 @@ export default function CustomerFlowExecutor({
       return (
         <div className="h-full w-full flex flex-col">
           {/* Scrollable Content */}
-          <div className="flex-1 overflow-y-auto p-4">
+          <div className="flex-1 overflow-y-auto px-3 py-4">
             {/* Item Display */}
             <div className="mb-4">
               <div className="flex items-center gap-3">
-                <div className="bg-gradient-to-br from-gray-100 to-gray-200 rounded-lg w-12 h-12 flex-shrink-0 flex items-center justify-center">
-                  <svg className="w-7 h-7 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" />
-                  </svg>
+                <div className="rounded-lg w-12 h-12 flex-shrink-0 overflow-hidden bg-gray-100">
+                  <img 
+                    src="/Power_Bra_-_Ecru_abd1257a-e303-4a38-92a0-a15a3a423808.webp" 
+                    alt="Power Bra®"
+                    className="w-full h-full object-cover"
+                  />
                 </div>
                 <div className="flex flex-col justify-center">
-                  <p className="text-sm font-medium text-gray-900">Sample Product</p>
-                  <p className="text-xs text-gray-600">${orderData.price.toFixed(2)} / Color: Black</p>
+                  <p className="text-sm font-medium text-gray-900">Power Bra®</p>
+                  <p className="text-xs text-gray-600">${orderData.price.toFixed(2)} / Color: Ecru</p>
                 </div>
               </div>
             </div>
@@ -491,7 +596,7 @@ export default function CustomerFlowExecutor({
           </div>
 
           {/* Sticky Footer */}
-          <div className="flex-shrink-0 border-t border-gray-200 bg-white px-4 py-4">
+          <div className="flex-shrink-0 border-t border-gray-200 bg-white px-3 py-3">
             <div className={`flex gap-3 ${flowHistory.length > 1 ? '' : 'justify-end'}`}>
               {flowHistory.length > 1 && (
                 <button
@@ -532,14 +637,16 @@ export default function CustomerFlowExecutor({
         {/* Item Display */}
         <div className="mb-8">
           <div className="flex items-center gap-4">
-            <div className="bg-gradient-to-br from-gray-100 to-gray-200 rounded-lg w-16 h-16 flex-shrink-0 flex items-center justify-center">
-              <svg className="w-10 h-10 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" />
-              </svg>
+            <div className="rounded-lg w-16 h-16 flex-shrink-0 overflow-hidden bg-gray-100">
+              <img 
+                src="/Power_Bra_-_Ecru_abd1257a-e303-4a38-92a0-a15a3a423808.webp" 
+                alt="Power Bra®"
+                className="w-full h-full object-cover"
+              />
             </div>
             <div className="flex flex-col justify-center">
-              <p className="text-base font-medium text-gray-900">Sample Product</p>
-              <p className="text-xs text-gray-600">${orderData.price.toFixed(2)} / Color: Black</p>
+              <p className="text-base font-medium text-gray-900">Power Bra®</p>
+              <p className="text-xs text-gray-600">${orderData.price.toFixed(2)} / Color: Ecru</p>
             </div>
           </div>
         </div>
@@ -640,18 +747,20 @@ export default function CustomerFlowExecutor({
       return (
         <div className="h-full w-full flex flex-col">
           {/* Scrollable Content */}
-          <div className="flex-1 overflow-y-auto p-4">
+          <div className="flex-1 overflow-y-auto px-3 py-4">
         {/* Item Display */}
         <div className="mb-4">
           <div className="flex items-center gap-3">
-            <div className="bg-gradient-to-br from-gray-100 to-gray-200 rounded-lg flex-shrink-0 flex items-center justify-center w-12 h-12">
-              <svg className="w-7 h-7 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" />
-              </svg>
+            <div className="rounded-lg flex-shrink-0 overflow-hidden bg-gray-100 w-12 h-12">
+              <img 
+                src="/Power_Bra_-_Ecru_abd1257a-e303-4a38-92a0-a15a3a423808.webp" 
+                alt="Power Bra®"
+                className="w-full h-full object-cover"
+              />
             </div>
             <div className="flex flex-col justify-center">
-              <p className="font-medium text-gray-900 text-base">Sample Product</p>
-              <p className="text-xs text-gray-600">${orderData.price.toFixed(2)} / Color: Black</p>
+              <p className="font-medium text-gray-900 text-base">Power Bra®</p>
+              <p className="text-xs text-gray-600">${orderData.price.toFixed(2)} / Color: Ecru</p>
             </div>
           </div>
         </div>
@@ -700,7 +809,7 @@ export default function CustomerFlowExecutor({
           </div>
 
           {/* Sticky Footer */}
-          <div className="flex-shrink-0 border-t border-gray-200 bg-white px-4 py-4">
+          <div className="flex-shrink-0 border-t border-gray-200 bg-white px-3 py-3">
             <div className={`flex gap-3 ${flowHistory.length > 1 ? '' : 'justify-end'}`}>
               {flowHistory.length > 1 && (
                 <button
@@ -741,14 +850,16 @@ export default function CustomerFlowExecutor({
       <div className="flex flex-col max-w-2xl mx-auto h-full p-8 gap-8">
         {/* Item Display */}
         <div className="flex items-start gap-4">
-          <div className="flex-shrink-0 bg-gray-100 rounded w-16 h-16 flex items-center justify-center">
-            <svg className="w-8 h-8 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" />
-            </svg>
+          <div className="flex-shrink-0 rounded-lg overflow-hidden bg-gray-100 w-16 h-16">
+            <img 
+              src="/Power_Bra_-_Ecru_abd1257a-e303-4a38-92a0-a15a3a423808.webp" 
+              alt="Power Bra®"
+              className="w-full h-full object-cover"
+            />
           </div>
           <div className="flex flex-col justify-center">
-            <p className="text-base font-medium text-gray-900">Sample Product</p>
-            <p className="text-xs text-gray-600">${orderData.price.toFixed(2)} / Color: Black</p>
+            <p className="text-base font-medium text-gray-900">Power Bra®</p>
+            <p className="text-xs text-gray-600">${orderData.price.toFixed(2)} / Color: Ecru</p>
           </div>
         </div>
 
@@ -843,6 +954,8 @@ export default function CustomerFlowExecutor({
       setSelectedExchangeSize(currentProduct.size)
     }
     
+    const displayDescription = generatedDescription || recommendedProduct?.description || 'Our highest-support posture-correcting bra. Enhanced alignment and stronger support for those needing robust support and all-day comfort.'
+    
     if (deviceMode === 'mobile') {
       return (
         <div className="h-full w-full flex flex-col">
@@ -856,14 +969,24 @@ export default function CustomerFlowExecutor({
           </div>
 
           {/* Scrollable Content */}
-          <div className="flex-1 overflow-y-auto p-4">
+          <div className="flex-1 overflow-y-auto px-3 py-4">
             {/* Main Heading */}
-            <h2 className="text-lg font-semibold text-gray-900 mb-2">You might like these instead</h2>
+            <h2 className="text-base font-semibold text-gray-900 mb-2">You might like these instead</h2>
             
             {/* Recommended Product */}
-            <p className="text-sm text-gray-600 mb-4">
-              {recommendedProduct?.description || 'Our highest-support posture-correcting bra. Enhanced alignment and stronger support for those needing robust support and all-day comfort.'}
-            </p>
+            {isLoadingDescription ? (
+              <div className="mb-4 flex items-center gap-2 text-xs text-gray-500">
+                <svg className="animate-spin h-3 w-3" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                  <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
+                  <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                </svg>
+                <span>Personalizing...</span>
+              </div>
+            ) : (
+              <p className="text-xs text-gray-600 mb-4 leading-relaxed">
+                {displayDescription}
+              </p>
+            )}
             
             <div className="flex gap-3 mb-4">
               {/* Product Image */}
@@ -948,7 +1071,7 @@ export default function CustomerFlowExecutor({
           </div>
 
           {/* Fixed Footer - Mobile */}
-          <div className="flex-shrink-0 border-t border-gray-200 bg-white px-4 py-4 shadow-[0_-4px_6px_-1px_rgba(0,0,0,0.1)]">
+          <div className="flex-shrink-0 border-t border-gray-200 bg-white px-3 py-3 shadow-[0_-4px_6px_-1px_rgba(0,0,0,0.1)]">
             <div className="flex gap-3">
               {flowHistory.length > 1 && (
                 <button
@@ -982,9 +1105,12 @@ export default function CustomerFlowExecutor({
                       exchangeRecommendation: 'accepted',
                       exchangeProduct: recommendedProduct?.name,
                       exchangeColor: selectedExchangeColor,
-                      exchangeSize: selectedExchangeSize
+                      exchangeSize: selectedExchangeSize,
+                      returnMethod: 'exchange'
                     }))
-                    handleNavigateNext()
+                    // Skip return method page and go directly to address confirmation
+                    navigateToView('address-confirmation')
+                    setIsModalOpen(false)
                   }
                 }}
                 disabled={!selectedExchangeColor || !selectedExchangeSize}
@@ -1015,12 +1141,22 @@ export default function CustomerFlowExecutor({
 
         {/* Scrollable Content */}
         <div className="flex-1 overflow-y-auto px-8 py-6">
-          <h2 className="text-2xl font-semibold text-gray-900 mb-4">You might like these instead</h2>
+          <h2 className="text-lg font-semibold text-gray-900 mb-3">You might like these instead</h2>
           
           {/* Recommended Product */}
-          <p className="text-gray-600 mb-6">
-            {recommendedProduct?.description || 'Our highest-support posture-correcting bra. Enhanced alignment and stronger support for those needing robust support and all-day comfort.'}
-          </p>
+          {isLoadingDescription ? (
+            <div className="mb-6 flex items-center gap-2 text-sm text-gray-500">
+              <svg className="animate-spin h-4 w-4" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
+                <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+              </svg>
+              <span>Personalizing...</span>
+            </div>
+          ) : (
+            <p className="text-sm text-gray-600 mb-6 leading-relaxed">
+              {displayDescription}
+            </p>
+          )}
           
           <div className="flex gap-6 mb-6">
             {/* Product Image */}
@@ -1140,9 +1276,12 @@ export default function CustomerFlowExecutor({
                       exchangeRecommendation: 'accepted',
                       exchangeProduct: recommendedProduct?.name,
                       exchangeColor: selectedExchangeColor,
-                      exchangeSize: selectedExchangeSize
+                      exchangeSize: selectedExchangeSize,
+                      returnMethod: 'exchange'
                     }))
-                    handleNavigateNext()
+                    // Skip return method page and go directly to address confirmation
+                    navigateToView('address-confirmation')
+                    setIsModalOpen(false)
                   }
                 }}
                 disabled={!selectedExchangeColor || !selectedExchangeSize}
@@ -1173,7 +1312,7 @@ export default function CustomerFlowExecutor({
       return (
         <div className="h-full w-full flex flex-col">
           {/* Scrollable Content */}
-          <div className="flex-1 overflow-y-auto p-4">
+          <div className="flex-1 overflow-y-auto px-3 py-4">
             <div className="flex items-center gap-2 mb-3">
               <h2 className="text-lg font-semibold text-gray-900">
                 {((node.data as any).label || '')?.replace(/\s*\(Optional\)\s*$/i, '')}
@@ -1231,7 +1370,7 @@ export default function CustomerFlowExecutor({
           </div>
 
           {/* Sticky Footer */}
-          <div className="flex-shrink-0 border-t border-gray-200 bg-white px-4 py-4">
+          <div className="flex-shrink-0 border-t border-gray-200 bg-white px-3 py-3">
             <div className="flex gap-3">
               <button
                 onClick={() => {
@@ -1383,13 +1522,15 @@ export default function CustomerFlowExecutor({
       <div className={`flex flex-col w-full ${deviceMode === 'mobile' ? 'gap-4 p-4' : 'gap-6 p-8'}`}>
         {/* Item Display */}
         <div className={`flex items-start ${deviceMode === 'mobile' ? 'gap-3' : 'gap-4'}`}>
-          <div className={`bg-gradient-to-br from-gray-100 to-gray-200 rounded-lg flex-shrink-0 flex items-center justify-center ${deviceMode === 'mobile' ? 'w-12 h-12' : 'w-16 h-16'}`}>
-            <svg className={deviceMode === 'mobile' ? 'w-7 h-7 text-gray-400' : 'w-10 h-10 text-gray-400'} fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" />
-            </svg>
+          <div className={`rounded-lg flex-shrink-0 overflow-hidden bg-gray-100 ${deviceMode === 'mobile' ? 'w-12 h-12' : 'w-16 h-16'}`}>
+            <img 
+              src="/Power_Bra_-_Ecru_abd1257a-e303-4a38-92a0-a15a3a423808.webp" 
+              alt="Power Bra®"
+              className="w-full h-full object-cover"
+            />
           </div>
           <div className="flex flex-col justify-center">
-            <p className={`font-medium text-gray-900 text-sm`}>{orderData.productName || 'Sample Product'}</p>
+            <p className={`font-medium text-gray-900 text-sm`}>{orderData.productName || 'Power Bra®'}</p>
             <p className="text-xs text-gray-600">${orderData.price.toFixed(2)} / S</p>
           </div>
         </div>
@@ -1454,7 +1595,7 @@ export default function CustomerFlowExecutor({
       // Auto-navigate to the next node on "Yes" path
       setTimeout(() => handleNavigateNext('Yes'), 0)
       return (
-        <div className="flex items-center justify-center p-12">
+        <div className="flex items-center justify-center h-full w-full min-h-[400px]">
           <div className="flex flex-col items-center gap-4">
             <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-gray-900"></div>
             <p className="text-gray-600">Checking eligibility...</p>
@@ -1472,18 +1613,20 @@ export default function CustomerFlowExecutor({
       return (
         <div className="h-full w-full flex flex-col">
           {/* Scrollable Content */}
-          <div className="flex-1 overflow-y-auto p-4">
+          <div className="flex-1 overflow-y-auto px-3 py-4">
         {/* Item Display */}
         <div className={deviceMode === 'mobile' ? 'mb-4' : 'mb-8'}>
           <div className={`flex items-center ${deviceMode === 'mobile' ? 'gap-3' : 'gap-4'}`}>
-            <div className={`bg-gradient-to-br from-gray-100 to-gray-200 rounded-lg flex-shrink-0 flex items-center justify-center ${deviceMode === 'mobile' ? 'w-12 h-12' : 'w-16 h-16'}`}>
-              <svg className={deviceMode === 'mobile' ? 'w-7 h-7 text-gray-400' : 'w-10 h-10 text-gray-400'} fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" />
-              </svg>
+            <div className={`rounded-lg flex-shrink-0 overflow-hidden bg-gray-100 ${deviceMode === 'mobile' ? 'w-12 h-12' : 'w-16 h-16'}`}>
+              <img 
+                src="/Power_Bra_-_Ecru_abd1257a-e303-4a38-92a0-a15a3a423808.webp" 
+                alt="Power Bra®"
+                className="w-full h-full object-cover"
+              />
             </div>
             <div className="flex flex-col justify-center">
-              <p className={`font-medium text-gray-900 text-base`}>Sample Product</p>
-              <p className="text-xs text-gray-600">${orderData.price.toFixed(2)} / Color: Black</p>
+              <p className={`font-medium text-gray-900 text-base`}>Power Bra®</p>
+              <p className="text-xs text-gray-600">${orderData.price.toFixed(2)} / Color: Ecru</p>
             </div>
           </div>
         </div>
@@ -1525,7 +1668,7 @@ export default function CustomerFlowExecutor({
           </div>
 
           {/* Sticky Footer */}
-          <div className="flex-shrink-0 border-t border-gray-200 bg-white px-4 py-4">
+          <div className="flex-shrink-0 border-t border-gray-200 bg-white px-3 py-3">
             <div className={`flex gap-3 ${flowHistory.length > 1 ? '' : 'justify-end'}`}>
               {flowHistory.length > 1 && (
                 <button
@@ -1566,14 +1709,16 @@ export default function CustomerFlowExecutor({
         {/* Item Display */}
         <div className="mb-8">
           <div className="flex items-center gap-4">
-            <div className="bg-gradient-to-br from-gray-100 to-gray-200 rounded-lg w-16 h-16 flex-shrink-0 flex items-center justify-center">
-              <svg className="w-10 h-10 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" />
-              </svg>
+            <div className="rounded-lg w-16 h-16 flex-shrink-0 overflow-hidden bg-gray-100">
+              <img 
+                src="/Power_Bra_-_Ecru_abd1257a-e303-4a38-92a0-a15a3a423808.webp" 
+                alt="Power Bra®"
+                className="w-full h-full object-cover"
+              />
             </div>
             <div className="flex flex-col justify-center">
-              <p className="text-base font-medium text-gray-900">Sample Product</p>
-              <p className="text-xs text-gray-600">${orderData.price.toFixed(2)} / Color: Black</p>
+              <p className="text-base font-medium text-gray-900">Power Bra®</p>
+              <p className="text-xs text-gray-600">${orderData.price.toFixed(2)} / Color: Ecru</p>
             </div>
           </div>
         </div>
@@ -1654,7 +1799,7 @@ export default function CustomerFlowExecutor({
       return (
         <div className="h-full w-full flex flex-col">
           {/* Scrollable Content */}
-          <div className="flex-1 overflow-y-auto p-4">
+          <div className="flex-1 overflow-y-auto px-3 py-4">
             <div className="text-center mb-6">
               <div className="bg-blue-100 rounded-full flex items-center justify-center mx-auto mb-4 w-12 h-12">
                 <svg className="w-6 h-6 text-blue-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -1667,7 +1812,7 @@ export default function CustomerFlowExecutor({
           </div>
 
           {/* Sticky Footer */}
-          <div className="flex-shrink-0 border-t border-gray-200 bg-white px-4 py-4">
+          <div className="flex-shrink-0 border-t border-gray-200 bg-white px-3 py-3">
             <div className={`flex gap-3 ${flowHistory.length > 1 ? '' : 'justify-end'}`}>
               {flowHistory.length > 1 && (
                 <button
@@ -1738,11 +1883,11 @@ export default function CustomerFlowExecutor({
         {/* MOBILE LAYOUT */}
         {deviceMode === 'mobile' && (
           <div 
-            className="h-full w-full flex flex-col overflow-hidden rounded-[2rem] bg-cover bg-center relative"
+            className="mobile-container h-full w-full flex flex-col overflow-hidden bg-cover bg-center relative"
             style={portalUISettings.loginBackgroundUrl ? { backgroundImage: `url(${portalUISettings.loginBackgroundUrl})` } : { backgroundColor: 'white' }}
           >
             {/* iPhone Status Bar Area */}
-            <div className="flex-shrink-0 bg-gray-900 pt-3 pb-1 px-6 relative z-10">
+            <div className="flex-shrink-0 bg-gray-900 pt-2 pb-1 px-6 relative z-10">
               <div className="flex justify-between items-start">
                 {/* Time - Left Side */}
                 <div className="flex-1 flex items-center">
@@ -1784,7 +1929,7 @@ export default function CustomerFlowExecutor({
             
             {/* Content */}
             <div 
-              className="flex-1 overflow-y-auto px-6 py-6 flex items-center justify-center relative"
+              className="flex-1 overflow-y-auto px-3 py-6 flex items-center justify-center relative"
             >
               {/* Pillbox Container */}
               <div 
@@ -2112,9 +2257,9 @@ export default function CustomerFlowExecutor({
       <React.Fragment>
         {/* MOBILE LAYOUT - Single column, simplified */}
         {deviceMode === 'mobile' && (
-        <div className="h-full w-full bg-white flex flex-col overflow-hidden rounded-[2rem]">
+        <div className="mobile-container h-full w-full bg-white flex flex-col overflow-hidden">
           {/* iPhone Status Bar Area */}
-          <div className="flex-shrink-0 bg-white pt-3 pb-1 px-6 relative z-10">
+          <div className="flex-shrink-0 bg-white pt-2 pb-1 px-6 relative z-10">
             <div className="flex justify-between items-start">
               {/* Time - Left Side */}
               <div className="flex-1 flex items-center">
@@ -2142,7 +2287,7 @@ export default function CustomerFlowExecutor({
           </div>
           
           {/* Header with Logo and Account Menu */}
-          <div className="flex-shrink-0 bg-white border-b border-gray-200 px-4 py-3 relative">
+          <div className="flex-shrink-0 bg-white border-b border-gray-200 px-3 py-2 relative">
             <div className="flex items-center justify-between">
               {/* Logo */}
               <div className="flex-1"></div>
@@ -2202,8 +2347,8 @@ export default function CustomerFlowExecutor({
           </div>
           
           {/* Content Area */}
-          <div className="flex-1 bg-white overflow-y-auto">
-            <div className="p-4">
+          <div className="flex-1 bg-white overflow-hidden relative">
+            <div className="h-full overflow-y-auto px-3 py-4">
               {/* Mobile Header */}
               <div className="mb-4">
               <div className="flex items-center gap-2 mb-3 text-xs text-gray-500">
@@ -2222,14 +2367,16 @@ export default function CustomerFlowExecutor({
                 <button className="text-xs text-gray-600 underline">Track</button>
               </div>
               <div className="flex gap-3">
-                <div className="w-16 h-16 bg-gradient-to-br from-gray-200 to-gray-300 rounded-lg flex items-center justify-center flex-shrink-0">
-                  <svg className="w-8 h-8 text-gray-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" />
-                  </svg>
+                <div className="w-16 h-16 rounded-lg overflow-hidden bg-gray-100 flex-shrink-0">
+                  <img 
+                    src="/Power_Bra_-_Ecru_abd1257a-e303-4a38-92a0-a15a3a423808.webp" 
+                    alt="Power Bra®"
+                    className="w-full h-full object-cover"
+                  />
                 </div>
                 <div className="flex-1 min-w-0">
-                  <h3 className="font-medium text-gray-900 text-sm mb-1">{orderData.productName || 'Sample Product'}</h3>
-                  <p className="text-xs text-gray-600 mb-1">Color: Black · Qty: 1</p>
+                  <h3 className="font-medium text-gray-900 text-sm mb-1">{orderData.productName || 'Power Bra®'}</h3>
+                  <p className="text-xs text-gray-600 mb-1">Color: Ecru · Qty: 1</p>
                   <p className="text-sm font-semibold text-gray-900">${subtotal.toFixed(2)}</p>
                 </div>
               </div>
@@ -2276,18 +2423,18 @@ export default function CustomerFlowExecutor({
               <div>
                 <p className="font-semibold text-gray-900 mb-1">Delivery Address</p>
                 <p className="text-gray-600 leading-relaxed">
-                  John Doe<br/>
-                  123 Main Street<br/>
-                  San Francisco, CA 94102
+                  {orderData.customerName || 'John Doe'}<br/>
+                  215 Joseph Lane<br/>
+                  Bremen, Georgia 30110
                 </p>
               </div>
               <div>
                 <p className="font-semibold text-gray-900 mb-1">Contact</p>
-                <p className="text-gray-600">customer@example.com</p>
+                <p className="text-gray-600">{orderData.customerEmail || 'customer@example.com'}</p>
               </div>
               <div>
                 <p className="font-semibold text-gray-900 mb-1">Payment</p>
-                <p className="text-gray-600">{orderData.paymentMethod || 'Credit Card'} · ${total.toFixed(2)}</p>
+                <p className="text-gray-600">Credit Card · ${total.toFixed(2)}</p>
               </div>
             </div>
 
@@ -2301,7 +2448,7 @@ export default function CustomerFlowExecutor({
           </div>
           
           {/* Safari Browser UI - Medium Dark Theme */}
-          <div className="flex-shrink-0 bg-gray-700 px-4 pt-1.5 pb-1" style={{ borderTop: '0.5px solid rgba(0,0,0,0.2)' }}>
+          <div className="flex-shrink-0 bg-gray-700 px-3 pt-1 pb-0.5" style={{ borderTop: '0.5px solid rgba(0,0,0,0.2)' }}>
             {/* Address Bar */}
             <div className="bg-gray-500 rounded-lg px-4 py-2 mb-1.5 flex items-center justify-between gap-2 shadow-sm">
               <span className="text-xs text-gray-100 flex-1 text-center">example-store.com</span>
@@ -2351,91 +2498,19 @@ export default function CustomerFlowExecutor({
           </div>
           
           {/* iPhone Home Indicator */}
-          <div className="flex-shrink-0 bg-gray-700 py-1.5 flex justify-center">
-            <div className="w-32 h-1 bg-gray-800 rounded-full opacity-60" />
+          <div className="flex-shrink-0 bg-gray-700 py-1 flex justify-center">
+            <div className="w-32 h-0.5 bg-gray-800 rounded-full opacity-60" />
           </div>
         </div>
         )}
 
         {/* DESKTOP LAYOUT - Two column, detailed */}
         {deviceMode === 'desktop' && (
-        <div className="h-full w-full flex flex-col bg-white">
-          {/* Desktop Navbar */}
-          <div className="flex-shrink-0 bg-white border-b border-gray-200 px-8 py-4">
-            <div className="flex items-center max-w-6xl mx-auto relative">
-              {/* Empty space for balance */}
-              <div className="flex-1"></div>
-              
-              {/* Logo - Center */}
-              <div className="absolute left-1/2 transform -translate-x-1/2">
-                {portalUISettings.logoUrl ? (
-                  <img src={portalUISettings.logoUrl} alt="Store Logo" className="h-10 object-contain" />
-                ) : (
-                  <span className="text-base font-semibold text-gray-900">YOUR LOGO</span>
-                )}
-              </div>
-              
-              {/* Account Section - Right */}
-              <div className="flex-1 flex justify-end relative">
-                <button 
-                  onClick={() => setIsAccountDropdownOpen(!isAccountDropdownOpen)}
-                  className="flex items-center gap-3 p-2 hover:bg-gray-50 rounded-lg transition-colors"
-                >
-                  <div className="text-right">
-                    <p className="text-sm font-medium text-gray-900">John Doe</p>
-                    <p className="text-xs text-gray-500">john.doe@example.com</p>
-                  </div>
-                  <svg className="w-5 h-5 text-gray-700" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
-                  </svg>
-                  <svg 
-                    className={`w-4 h-4 text-gray-700 transition-transform ${isAccountDropdownOpen ? 'rotate-180' : ''}`} 
-                    fill="none" 
-                    stroke="currentColor" 
-                    viewBox="0 0 24 24"
-                  >
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
-                  </svg>
-                </button>
-                
-                {/* Dropdown Menu */}
-                {isAccountDropdownOpen && (
-                  <div className="absolute right-0 top-full mt-2 w-48 bg-white border border-gray-200 rounded-lg shadow-lg z-50">
-                    <button 
-                      onClick={() => {
-                        setIsAccountDropdownOpen(false)
-                        // Handle navigation
-                      }}
-                      className="w-full text-left px-4 py-2 text-sm text-gray-700 hover:bg-gray-100 rounded-t-lg"
-                    >
-                      My orders
-                    </button>
-                    <button 
-                      onClick={() => {
-                        setIsAccountDropdownOpen(false)
-                        // Handle navigation
-                      }}
-                      className="w-full text-left px-4 py-2 text-sm text-gray-700 hover:bg-gray-100"
-                    >
-                      My account
-                    </button>
-                    <button 
-                      onClick={() => {
-                        setIsAccountDropdownOpen(false)
-                        // Handle logout
-                      }}
-                      className="w-full text-left px-4 py-2 text-sm text-gray-700 hover:bg-gray-100 rounded-b-lg"
-                    >
-                      Logout
-                    </button>
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
+        <div className="h-full w-full flex flex-col bg-white overflow-hidden">
+          {renderDesktopHeader()}
           
           {/* Scrollable Content */}
-          <div className="flex-1 overflow-y-auto">
+          <div className="flex-1 overflow-y-auto min-h-0">
           <div className="w-full max-w-6xl mx-auto p-8">
             {/* Desktop Breadcrumb */}
             <div className="flex items-center gap-2 mb-8 text-sm">
@@ -2490,15 +2565,17 @@ export default function CustomerFlowExecutor({
 
                   {/* Product Item */}
                   <div className="flex gap-4 pt-6 border-t border-gray-200">
-                    <div className="w-20 h-20 bg-gradient-to-br from-gray-100 to-gray-200 rounded-lg flex-shrink-0 flex items-center justify-center">
-                      <svg className="w-12 h-12 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" />
-                      </svg>
+                    <div className="w-20 h-20 rounded-lg flex-shrink-0 overflow-hidden bg-gray-100">
+                      <img 
+                        src="/Power_Bra_-_Ecru_abd1257a-e303-4a38-92a0-a15a3a423808.webp" 
+                        alt="Power Bra®"
+                        className="w-full h-full object-cover"
+                      />
                     </div>
                     <div className="flex-1">
-                      <div className="font-medium text-gray-900 mb-2">{orderData.productName || 'Sample Product'}</div>
+                      <div className="font-medium text-gray-900 mb-2">{orderData.productName || 'Power Bra®'}</div>
                       <div className="text-xs text-gray-600 space-y-1">
-                        <div>Color: Black</div>
+                        <div>Color: Ecru</div>
                         <div>Quantity: 1</div>
                       </div>
                       <div className="text-sm font-medium text-gray-900 mt-2">${subtotal.toFixed(2)}</div>
@@ -2553,16 +2630,16 @@ export default function CustomerFlowExecutor({
                     {/* Contact Information */}
                     <div>
                       <p className="font-semibold text-gray-900 mb-2">Contact information</p>
-                      <p className="text-sm text-gray-600">customer@example.com</p>
+                      <p className="text-sm text-gray-600">{orderData.customerEmail || 'customer@example.com'}</p>
                     </div>
 
                     {/* Shipping Address */}
                     <div>
                       <p className="font-semibold text-gray-900 mb-2">Shipping address</p>
                       <div className="text-sm text-gray-600 space-y-0.5">
-                        <div>John Doe</div>
-                        <div>123 Main Street</div>
-                        <div>San Francisco, CA 94102</div>
+                        <div>{orderData.customerName || 'John Doe'}</div>
+                        <div>215 Joseph Lane</div>
+                        <div>Bremen, Georgia 30110</div>
                         <div>United States</div>
                       </div>
                     </div>
@@ -2577,7 +2654,7 @@ export default function CustomerFlowExecutor({
                     <div>
                       <p className="font-semibold text-gray-900 mb-2">Payment method</p>
                       <p className="text-sm text-gray-600">
-                        <span>{orderData.paymentMethod || 'Credit Card'} - </span>
+                        <span>Credit Card - </span>
                         <span className="font-semibold">${total.toFixed(2)}</span>
                       </p>
                     </div>
@@ -2586,9 +2663,9 @@ export default function CustomerFlowExecutor({
                     <div>
                       <p className="font-semibold text-gray-900 mb-2">Billing address</p>
                       <div className="text-sm text-gray-600 space-y-0.5">
-                        <div>John Doe</div>
-                        <div>123 Main Street</div>
-                        <div>San Francisco, CA 94102</div>
+                        <div>{orderData.customerName || 'John Doe'}</div>
+                        <div>215 Joseph Lane</div>
+                        <div>Bremen, Georgia 30110</div>
                         <div>United States</div>
                       </div>
                     </div>
@@ -2656,16 +2733,18 @@ export default function CustomerFlowExecutor({
               <div className={`flex items-center justify-between flex-1 gap-4`}>
                 <div className={`flex items-center ${deviceMode === 'mobile' ? 'gap-3' : 'gap-4'}`}>
                   {/* Product Image */}
-                  <div className={`bg-gradient-to-br from-gray-100 to-gray-200 rounded-lg flex-shrink-0 flex items-center justify-center ${deviceMode === 'mobile' ? 'w-16 h-16' : 'w-20 h-20'}`}>
-                    <svg className={deviceMode === 'mobile' ? 'w-8 h-8 text-gray-400' : 'w-12 h-12 text-gray-400'} fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" />
-                    </svg>
+                  <div className={`rounded-lg flex-shrink-0 overflow-hidden bg-gray-100 ${deviceMode === 'mobile' ? 'w-16 h-16' : 'w-20 h-20'}`}>
+                    <img 
+                      src="/Power_Bra_-_Ecru_abd1257a-e303-4a38-92a0-a15a3a423808.webp" 
+                      alt="Power Bra®"
+                      className="w-full h-full object-cover"
+                    />
                   </div>
                   
                   {/* Product Details */}
                   <div>
-                    <p className={`font-medium text-gray-900 mb-1 ${deviceMode === 'mobile' ? 'text-sm' : ''}`}>{orderData.productName || 'Sample Product'}</p>
-                    <p className="text-xs text-gray-600">Color: Black</p>
+                    <p className={`font-medium text-gray-900 mb-1 ${deviceMode === 'mobile' ? 'text-sm' : ''}`}>{orderData.productName || 'Power Bra®'}</p>
+                    <p className="text-xs text-gray-600">Color: Ecru</p>
                   </div>
                 </div>
                 
@@ -2764,16 +2843,18 @@ export default function CustomerFlowExecutor({
               <div className="flex items-center justify-between flex-1 gap-4">
                 <div className="flex items-center gap-4">
                   {/* Product Image */}
-                  <div className="bg-gradient-to-br from-gray-100 to-gray-200 rounded-lg w-20 h-20 flex-shrink-0 flex items-center justify-center">
-                    <svg className="w-12 h-12 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" />
-                    </svg>
+                  <div className="rounded-lg w-20 h-20 flex-shrink-0 overflow-hidden bg-gray-100">
+                    <img 
+                      src="/Power_Bra_-_Ecru_abd1257a-e303-4a38-92a0-a15a3a423808.webp" 
+                      alt="Power Bra®"
+                      className="w-full h-full object-cover"
+                    />
                   </div>
                   
                   {/* Product Details */}
                   <div>
-                    <p className="font-medium text-gray-900 mb-1">{orderData.productName || 'Sample Product'}</p>
-                    <p className="text-xs text-gray-600">Color: Black</p>
+                    <p className="font-medium text-gray-900 mb-1">{orderData.productName || 'Power Bra®'}</p>
+                    <p className="text-xs text-gray-600">Color: Ecru</p>
                   </div>
                 </div>
                 
@@ -2857,14 +2938,16 @@ export default function CustomerFlowExecutor({
               <div className="border border-gray-200 rounded-xl p-4">
                 {/* Item Info */}
                 <div className="flex items-center gap-3 mb-4">
-                  <div className="bg-gradient-to-br from-gray-100 to-gray-200 rounded-lg w-16 h-16 flex-shrink-0 flex items-center justify-center">
-                    <svg className="w-8 h-8 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" />
-                    </svg>
+                  <div className="rounded-lg w-16 h-16 flex-shrink-0 overflow-hidden bg-gray-100">
+                    <img 
+                      src="/Power_Bra_-_Ecru_abd1257a-e303-4a38-92a0-a15a3a423808.webp" 
+                      alt="Power Bra®"
+                      className="w-full h-full object-cover"
+                    />
                   </div>
                   <div className="flex flex-col justify-center">
-                    <p className="text-sm font-medium text-gray-900 mb-1">Sample Product</p>
-                    <p className="text-xs text-gray-600">${orderData.price.toFixed(2)} / Color: Black</p>
+                    <p className="text-sm font-medium text-gray-900 mb-1">Power Bra®</p>
+                    <p className="text-xs text-gray-600">${orderData.price.toFixed(2)} / Color: Ecru</p>
                   </div>
                 </div>
 
@@ -2940,14 +3023,16 @@ export default function CustomerFlowExecutor({
             <div className="flex items-center gap-8 border border-gray-200 rounded-xl p-6">
               {/* Item Info */}
               <div className="flex items-center gap-6 flex-1">
-                <div className="bg-gradient-to-br from-gray-100 to-gray-200 rounded-lg w-20 h-20 flex-shrink-0 flex items-center justify-center">
-                  <svg className="w-12 h-12 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" />
-                  </svg>
+                <div className="rounded-lg w-20 h-20 flex-shrink-0 overflow-hidden bg-gray-100">
+                  <img 
+                    src="/Power_Bra_-_Ecru_abd1257a-e303-4a38-92a0-a15a3a423808.webp" 
+                    alt="Power Bra®"
+                    className="w-full h-full object-cover"
+                  />
                 </div>
                 <div className="flex flex-col justify-center">
-                  <p className="text-base font-medium text-gray-900 mb-1">Sample Product</p>
-                  <p className="text-xs text-gray-600">${orderData.price.toFixed(2)} / Color: Black</p>
+                  <p className="text-base font-medium text-gray-900 mb-1">Power Bra®</p>
+                  <p className="text-xs text-gray-600">${orderData.price.toFixed(2)} / Color: Ecru</p>
                 </div>
               </div>
 
@@ -3415,7 +3500,7 @@ export default function CustomerFlowExecutor({
           )}
 
           {/* Sticky Footer */}
-          <div className="flex-shrink-0 border-t border-gray-200 bg-white px-4 py-4">
+          <div className="flex-shrink-0 border-t border-gray-200 bg-white px-3 py-3">
             <div className="flex gap-3">
               <button
                 onClick={() => {
@@ -3453,7 +3538,7 @@ export default function CustomerFlowExecutor({
               className="absolute inset-0 flex items-center justify-center z-50 p-4" 
               style={{ backgroundColor: 'rgba(0, 0, 0, 0.5)' }}
             >
-              <div className="bg-white rounded-lg shadow-xl w-full max-w-[340px] p-6">
+              <div className="bg-white rounded-lg shadow-xl w-full max-w-[355px] p-6">
                 {/* Close Button */}
                 <div className="flex justify-between items-start mb-4">
                   <h2 className="text-lg font-bold text-gray-900">Select Size</h2>
@@ -3996,14 +4081,16 @@ export default function CustomerFlowExecutor({
             <div className="border border-gray-200 rounded-xl p-4 mb-6">
               {/* Item Info */}
               <div className="flex items-start gap-3 mb-3">
-                <div className="flex-shrink-0 w-14 h-14 bg-gray-100 rounded flex items-center justify-center">
-                  <svg className="w-7 h-7 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" />
-                  </svg>
+                <div className="flex-shrink-0 w-14 h-14 rounded-lg overflow-hidden bg-gray-100">
+                  <img 
+                    src="/Power_Bra_-_Ecru_abd1257a-e303-4a38-92a0-a15a3a423808.webp" 
+                    alt="Power Bra®"
+                    className="w-full h-full object-cover"
+                  />
                 </div>
                 <div className="flex flex-col justify-center flex-1">
-                  <p className="text-sm font-medium text-gray-900 mb-1">Sample Product</p>
-                  <p className="text-xs text-gray-600 mb-2">${orderData.price.toFixed(2)} / Color: Black</p>
+                  <p className="text-sm font-medium text-gray-900 mb-1">Power Bra®</p>
+                  <p className="text-xs text-gray-600 mb-2">${orderData.price.toFixed(2)} / Color: Ecru</p>
                   {/* Status Badges */}
                   <div className="flex flex-wrap gap-2">
                     <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-800">
@@ -4072,14 +4159,16 @@ export default function CustomerFlowExecutor({
             <div className="flex items-center gap-6">
               {/* Item Info */}
               <div className="flex items-start gap-4 flex-1">
-                <div className="flex-shrink-0 w-16 h-16 bg-gray-100 rounded flex items-center justify-center">
-                  <svg className="w-8 h-8 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" />
-                  </svg>
+                <div className="flex-shrink-0 w-16 h-16 rounded-lg overflow-hidden bg-gray-100">
+                  <img 
+                    src="/Power_Bra_-_Ecru_abd1257a-e303-4a38-92a0-a15a3a423808.webp" 
+                    alt="Power Bra®"
+                    className="w-full h-full object-cover"
+                  />
                 </div>
                 <div className="flex flex-col justify-center flex-1">
-                  <p className="text-base font-medium text-gray-900 mb-1">Sample Product</p>
-                  <p className="text-xs text-gray-600 mb-2">${orderData.price.toFixed(2)} / Color: Black</p>
+                  <p className="text-base font-medium text-gray-900 mb-1">Power Bra®</p>
+                  <p className="text-xs text-gray-600 mb-2">${orderData.price.toFixed(2)} / Color: Ecru</p>
                   {/* Status Badges */}
                   <div className="flex flex-wrap gap-2">
                     <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-medium bg-green-100 text-green-800">
@@ -4306,7 +4395,7 @@ export default function CustomerFlowExecutor({
           </div>
 
           {/* Sticky Footer */}
-          <div className="flex-shrink-0 border-t border-gray-200 bg-white px-4 py-4">
+          <div className="flex-shrink-0 border-t border-gray-200 bg-white px-3 py-3">
             <div className="flex gap-3">
               <button
                 onClick={() => navigateToView('item-summary')}
@@ -4586,15 +4675,17 @@ export default function CustomerFlowExecutor({
             <div className="mb-6">
               <h2 className="text-sm font-semibold text-gray-900 mb-3">What you're returning</h2>
               <div className="flex items-start gap-3 mb-3">
-                <div className="w-12 h-12 bg-gradient-to-br from-gray-100 to-gray-200 rounded-lg flex-shrink-0 flex items-center justify-center">
-                  <svg className="w-6 h-6 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" />
-                  </svg>
+                <div className="w-12 h-12 rounded-lg flex-shrink-0 overflow-hidden bg-gray-100">
+                  <img 
+                    src="/Power_Bra_-_Ecru_abd1257a-e303-4a38-92a0-a15a3a423808.webp" 
+                    alt="Power Bra®"
+                    className="w-full h-full object-cover"
+                  />
                 </div>
                 <div className="flex-1">
                   <div className="flex justify-between items-start">
                     <div>
-                      <p className="text-sm font-medium text-gray-900">Sample Product</p>
+                      <p className="text-sm font-medium text-gray-900">Power Bra®</p>
                       <p className="text-xs text-gray-600 mt-1">Size: S</p>
                       <span className="inline-block mt-2 px-2 py-0.5 bg-blue-100 text-blue-700 text-[10px] font-medium rounded-full">
                         {getMethodLabel()}
@@ -4793,15 +4884,17 @@ export default function CustomerFlowExecutor({
                 <div className="border-b border-gray-200 py-6">
                   <h2 className="text-base font-semibold text-gray-900 mb-4">What you're returning</h2>
                   <div className="flex items-start gap-3 mb-4">
-                    <div className="w-14 h-14 bg-gradient-to-br from-gray-100 to-gray-200 rounded-lg flex-shrink-0 flex items-center justify-center">
-                      <svg className="w-8 h-8 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" />
-                      </svg>
+                    <div className="w-14 h-14 rounded-lg flex-shrink-0 overflow-hidden bg-gray-100">
+                      <img 
+                        src="/Power_Bra_-_Ecru_abd1257a-e303-4a38-92a0-a15a3a423808.webp" 
+                        alt="Power Bra®"
+                        className="w-full h-full object-cover"
+                      />
                     </div>
                     <div className="flex-1">
                       <div className="flex justify-between items-start">
                         <div>
-                          <p className="text-sm font-medium text-gray-900">{orderData.productName || 'Sample Product'}</p>
+                          <p className="text-sm font-medium text-gray-900">{orderData.productName || 'Power Bra®'}</p>
                           <p className="text-xs text-gray-600 mt-1">Size: S</p>
                           <div className="flex gap-2 mt-2">
                             <span className="px-2.5 py-0.5 bg-blue-100 text-blue-700 text-xs font-medium rounded-full">
@@ -5059,15 +5152,17 @@ export default function CustomerFlowExecutor({
               {/* Order Item */}
               <div className="bg-white p-4 border-t border-gray-200">
                 <div className="flex items-start gap-3 mb-3">
-                  <div className="w-14 h-14 bg-gradient-to-br from-gray-100 to-gray-200 rounded-lg flex-shrink-0 flex items-center justify-center">
-                    <svg className="w-8 h-8 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" />
-                    </svg>
+                  <div className="w-14 h-14 rounded-lg flex-shrink-0 overflow-hidden bg-gray-100">
+                    <img 
+                      src="/Power_Bra_-_Ecru_abd1257a-e303-4a38-92a0-a15a3a423808.webp" 
+                      alt="Power Bra®"
+                      className="w-full h-full object-cover"
+                    />
                   </div>
                   <div className="flex-1">
                     <div className="flex justify-between items-start">
                       <div>
-                        <p className="text-sm font-medium text-gray-900">Sample Product</p>
+                        <p className="text-sm font-medium text-gray-900">Power Bra®</p>
                         <p className="text-xs text-gray-500 mt-0.5">Size: S • Qty: 1</p>
                       </div>
                       <p className="text-sm font-medium text-gray-900">$29.99</p>
@@ -5181,13 +5276,15 @@ export default function CustomerFlowExecutor({
               <div className="flex items-center">
                 <div className="flex-1 px-8 py-4">
                   <div className="flex items-start gap-4">
-                    <div className="w-16 h-16 bg-gradient-to-br from-gray-100 to-gray-200 rounded-lg flex-shrink-0 flex items-center justify-center">
-                      <svg className="w-10 h-10 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" />
-                      </svg>
+                    <div className="w-16 h-16 rounded-lg flex-shrink-0 overflow-hidden bg-gray-100">
+                      <img 
+                        src="/Power_Bra_-_Ecru_abd1257a-e303-4a38-92a0-a15a3a423808.webp" 
+                        alt="Power Bra®"
+                        className="w-full h-full object-cover"
+                      />
                     </div>
                     <div className="flex flex-col justify-center">
-                      <p className="text-sm font-medium text-gray-900">{orderData.productName || 'Sample Product'}</p>
+                      <p className="text-sm font-medium text-gray-900">{orderData.productName || 'Power Bra®'}</p>
                       <p className="text-xs text-gray-600">S</p>
                     </div>
                   </div>
@@ -5262,14 +5359,104 @@ export default function CustomerFlowExecutor({
     )
   }
 
+  // Desktop header component
+  const renderDesktopHeader = () => (
+    <div className="flex-shrink-0 bg-white border-b border-gray-200">
+      <div className="flex items-center max-w-6xl mx-auto relative px-12 py-4">
+        {/* Empty space for balance */}
+        <div className="flex-1"></div>
+        
+        {/* Logo - Center */}
+        <div className="absolute left-1/2 transform -translate-x-1/2">
+          {portalUISettings.logoUrl ? (
+            <img src={portalUISettings.logoUrl} alt="Store Logo" className="h-10 object-contain" />
+          ) : (
+            <span className="text-base font-semibold text-gray-900">YOUR LOGO</span>
+          )}
+        </div>
+        
+        {/* Account Section - Right */}
+        <div className="flex-1 flex justify-end relative">
+          <button 
+            onClick={() => setIsAccountDropdownOpen(!isAccountDropdownOpen)}
+            className="flex items-center gap-3 p-2 hover:bg-gray-50 rounded-lg transition-colors"
+          >
+            <div className="text-right">
+              <p className="text-sm font-medium text-gray-900">{orderData.customerName || 'John Doe'}</p>
+              <p className="text-xs text-gray-500">{orderData.customerEmail || 'john.doe@example.com'}</p>
+            </div>
+            <svg className="w-5 h-5 text-gray-700" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
+            </svg>
+            <svg 
+              className={`w-4 h-4 text-gray-700 transition-transform ${isAccountDropdownOpen ? 'rotate-180' : ''}`} 
+              fill="none" 
+              stroke="currentColor" 
+              viewBox="0 0 24 24"
+            >
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
+            </svg>
+          </button>
+          
+          {/* Dropdown Menu */}
+          {isAccountDropdownOpen && (
+            <div className="absolute right-0 top-full mt-2 w-48 bg-white border border-gray-200 rounded-lg shadow-lg z-50">
+              <button 
+                onClick={() => {
+                  setIsAccountDropdownOpen(false)
+                  // Handle navigation
+                }}
+                className="w-full text-left px-4 py-2 text-sm text-gray-700 hover:bg-gray-100 rounded-t-lg"
+              >
+                My orders
+              </button>
+              <button 
+                onClick={() => {
+                  setIsAccountDropdownOpen(false)
+                  // Handle navigation
+                }}
+                className="w-full text-left px-4 py-2 text-sm text-gray-700 hover:bg-gray-100"
+              >
+                My account
+              </button>
+              <button 
+                onClick={() => {
+                  setIsAccountDropdownOpen(false)
+                  // Handle logout
+                }}
+                className="w-full text-left px-4 py-2 text-sm text-gray-700 hover:bg-gray-100 rounded-b-lg"
+              >
+                Logout
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+
+  // Wrapper for desktop views with header
+  const renderDesktopWrapper = (content: React.ReactNode) => {
+    if (deviceMode !== 'desktop') return content
+    
+    return (
+      <div className="h-full w-full flex flex-col bg-white overflow-hidden">
+        {renderDesktopHeader()}
+        <div className="flex-1 overflow-y-auto min-h-0">
+          {content}
+        </div>
+      </div>
+    )
+  }
+
   // Wrapper for mobile views with iPhone frame
   const renderMobileWrapper = (content: React.ReactNode) => {
     if (deviceMode !== 'mobile') return content
     
     return (
-      <div className="h-full w-full bg-white flex flex-col overflow-hidden rounded-[2rem]">
+      <div className="mobile-container h-full w-full bg-white flex flex-col overflow-hidden">
         {/* iPhone Status Bar Area */}
-        <div className="flex-shrink-0 bg-white pt-3 pb-1 px-6 relative z-10">
+        <div className="flex-shrink-0 bg-white pt-2 pb-1 px-6 relative z-10">
           <div className="flex justify-between items-start">
             {/* Time - Left Side */}
             <div className="flex-1 flex items-center">
@@ -5297,7 +5484,7 @@ export default function CustomerFlowExecutor({
         </div>
         
         {/* Header with Logo and Account Menu */}
-        <div className="flex-shrink-0 bg-white border-b border-gray-200 px-4 py-3 relative">
+        <div className="flex-shrink-0 bg-white border-b border-gray-200 px-3 py-2 relative">
           <div className="flex items-center justify-between">
             {/* Logo */}
             <div className="flex-1"></div>
@@ -5353,7 +5540,7 @@ export default function CustomerFlowExecutor({
         </div>
         
         {/* Safari Browser UI - Medium Dark Theme */}
-        <div className="flex-shrink-0 bg-gray-700 px-4 pt-1.5 pb-1" style={{ borderTop: '0.5px solid rgba(0,0,0,0.2)' }}>
+        <div className="flex-shrink-0 bg-gray-700 px-3 pt-1 pb-0.5" style={{ borderTop: '0.5px solid rgba(0,0,0,0.2)' }}>
           {/* Address Bar */}
           <div className="bg-gray-500 rounded-lg px-4 py-2 mb-1.5 flex items-center justify-between gap-2 shadow-sm">
             <span className="text-xs text-gray-100 flex-1 text-center">example-store.com</span>
@@ -5403,8 +5590,8 @@ export default function CustomerFlowExecutor({
         </div>
         
         {/* iPhone Home Indicator */}
-        <div className="flex-shrink-0 bg-gray-700 py-1.5 flex justify-center">
-          <div className="w-32 h-1 bg-gray-800 rounded-full opacity-60" />
+        <div className="flex-shrink-0 bg-gray-700 py-1 flex justify-center">
+          <div className="w-32 h-0.5 bg-gray-800 rounded-full opacity-60" />
         </div>
       </div>
     )
@@ -5421,19 +5608,19 @@ export default function CustomerFlowExecutor({
   return (
     <div className="h-full w-full">
       {isPageTransitioning ? (
-        deviceMode === 'mobile' ? renderMobileWrapper(renderLoadingSpinner()) : renderLoadingSpinner()
+        deviceMode === 'mobile' ? renderMobileWrapper(renderLoadingSpinner()) : renderDesktopWrapper(renderLoadingSpinner())
       ) : (
         <>
           {currentView === 'login' && (deviceMode === 'mobile' ? renderLogin() : renderLogin())}
           {currentView === 'order-details' && renderOrderDetails()}
-          {currentView === 'item-selection' && renderMobileWrapper(renderItemSelection())}
-          {currentView === 'item-preview' && renderMobileWrapper(renderItemPreview())}
-          {currentView === 'method-selection' && renderMobileWrapper(renderMethodSelection())}
-          {currentView === 'item-summary' && renderMobileWrapper(renderItemSummary())}
-          {currentView === 'address-confirmation' && renderMobileWrapper(renderAddressConfirmation())}
-          {currentView === 'review' && renderMobileWrapper(renderReview())}
-          {currentView === 'confirmation' && renderMobileWrapper(renderConfirmation())}
-          {isModalOpen && (deviceMode === 'mobile' ? renderMobileWrapper(renderFlowModal()) : renderFlowModal())}
+          {currentView === 'item-selection' && (deviceMode === 'mobile' ? renderMobileWrapper(renderItemSelection()) : renderDesktopWrapper(renderItemSelection()))}
+          {currentView === 'item-preview' && (deviceMode === 'mobile' ? renderMobileWrapper(renderItemPreview()) : renderDesktopWrapper(renderItemPreview()))}
+          {currentView === 'method-selection' && (deviceMode === 'mobile' ? renderMobileWrapper(renderMethodSelection()) : renderDesktopWrapper(renderMethodSelection()))}
+          {currentView === 'item-summary' && (deviceMode === 'mobile' ? renderMobileWrapper(renderItemSummary()) : renderDesktopWrapper(renderItemSummary()))}
+          {currentView === 'address-confirmation' && (deviceMode === 'mobile' ? renderMobileWrapper(renderAddressConfirmation()) : renderDesktopWrapper(renderAddressConfirmation()))}
+          {currentView === 'review' && (deviceMode === 'mobile' ? renderMobileWrapper(renderReview()) : renderDesktopWrapper(renderReview()))}
+          {currentView === 'confirmation' && (deviceMode === 'mobile' ? renderMobileWrapper(renderConfirmation()) : renderDesktopWrapper(renderConfirmation()))}
+          {isModalOpen && (deviceMode === 'mobile' ? renderMobileWrapper(renderFlowModal()) : renderDesktopWrapper(renderFlowModal()))}
         </>
       )}
     </div>

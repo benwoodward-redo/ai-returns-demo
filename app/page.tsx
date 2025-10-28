@@ -6,7 +6,7 @@ import { demoOrder, demoFlowNodes, demoFlowEdges, demoPortalSettings } from '@/l
 import { Button } from '@/components/ui/button'
 
 export default function Home() {
-  const [isPortalOpen, setIsPortalOpen] = useState(false)
+  const [isPortalOpen, setIsPortalOpen] = useState(true)
   const [deviceMode, setDeviceMode] = useState<'desktop' | 'mobile'>('desktop')
   const [isHeaderVisible, setIsHeaderVisible] = useState(true)
 
@@ -117,89 +117,53 @@ export default function Home() {
           </div>
         </div>
       ) : (
-        <div className="min-h-screen flex flex-col relative">
-          {/* Header with slide animation */}
-          <div 
-            className={`bg-white border-b border-gray-200 px-6 py-4 relative z-10 transition-transform duration-300 ease-in-out ${
-              isHeaderVisible ? 'translate-y-0' : '-translate-y-full'
-            }`}
-          >
-            <div className="max-w-[1920px] mx-auto flex items-center justify-between">
+        <div className="h-screen flex flex-col relative overflow-hidden">
+          {/* Device Mode Toggle - Fixed Top Right Overlay */}
+          <div className="fixed top-6 right-6 z-[100]">
+            <div className="bg-[#e5e5e5] border border-[#d6d6d6] rounded-md flex gap-1 p-1">
               <button
-                onClick={() => setIsPortalOpen(false)}
-                className="flex items-center gap-2 px-4 py-2 bg-white border border-gray-300 rounded-lg hover:bg-gray-50 transition-colors text-gray-700 font-medium shadow-sm"
+                onClick={() => setDeviceMode('mobile')}
+                className={`flex items-center justify-center px-3 py-1 rounded transition-all ${
+                  deviceMode === 'mobile'
+                    ? 'bg-white shadow-sm'
+                    : 'bg-transparent hover:bg-gray-200/50'
+                }`}
+                title="Mobile view"
               >
-                <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 19l-7-7m0 0l7-7m-7 7h18" />
+                <svg className="w-4 h-4 text-gray-700" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2}>
+                  <rect x="5" y="2" width="14" height="20" rx="2" ry="2" />
+                  <line x1="12" y1="18" x2="12.01" y2="18" />
                 </svg>
-                Back to Demo Info
               </button>
-              <div className="flex items-center gap-4">
-                {/* Device Mode Toggle */}
-                <div className="flex gap-2 bg-gray-100 rounded-lg p-1">
-                  <button
-                    onClick={() => setDeviceMode('desktop')}
-                    className={`flex items-center gap-2 px-3 py-1.5 rounded-md font-medium text-sm transition-all ${
-                      deviceMode === 'desktop'
-                        ? 'bg-white text-gray-900 shadow-sm'
-                        : 'text-gray-600 hover:text-gray-900'
-                    }`}
-                  >
-                    <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
-                    </svg>
-                    Desktop
-                  </button>
-                  <button
-                    onClick={() => setDeviceMode('mobile')}
-                    className={`flex items-center gap-2 px-3 py-1.5 rounded-md font-medium text-sm transition-all ${
-                      deviceMode === 'mobile'
-                        ? 'bg-white text-gray-900 shadow-sm'
-                        : 'text-gray-600 hover:text-gray-900'
-                    }`}
-                  >
-                    <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 18h.01M8 21h8a2 2 0 002-2V5a2 2 0 00-2-2H8a2 2 0 00-2 2v14a2 2 0 002 2z" />
-                    </svg>
-                    Mobile
-                  </button>
-                </div>
-              </div>
+              <button
+                onClick={() => setDeviceMode('desktop')}
+                className={`flex items-center justify-center px-3 py-1 rounded transition-all ${
+                  deviceMode === 'desktop'
+                    ? 'bg-white shadow-sm'
+                    : 'bg-transparent hover:bg-gray-200/50'
+                }`}
+                title="Desktop view"
+              >
+                <svg className="w-4 h-4 text-gray-700" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2}>
+                  <rect x="2" y="3" width="20" height="14" rx="2" ry="2" />
+                  <line x1="8" y1="21" x2="16" y2="21" />
+                  <line x1="12" y1="17" x2="12" y2="21" />
+                </svg>
+              </button>
             </div>
           </div>
-
-          {/* Tab to toggle header visibility */}
-          <button
-            onClick={() => setIsHeaderVisible(!isHeaderVisible)}
-            className={`fixed left-1/2 -translate-x-1/2 z-[5] bg-white border border-gray-200 shadow-sm hover:shadow-md transition-all duration-300 ease-in-out rounded-b-md px-3 py-1 ${
-              isHeaderVisible ? 'top-[73px]' : 'top-0'
-            }`}
-            title={isHeaderVisible ? 'Hide header' : 'Show header'}
-          >
-            <svg 
-              className={`w-3.5 h-3.5 text-gray-400 transition-transform duration-300 ${
-                isHeaderVisible ? 'rotate-180' : ''
-              }`} 
-              fill="none" 
-              viewBox="0 0 24 24" 
-              stroke="currentColor"
-              strokeWidth={2.5}
-            >
-              <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
-            </svg>
-          </button>
-
+          
           {/* Portal Content */}
-          <div className={`flex-1 flex flex-col ${deviceMode === 'mobile' ? 'bg-gray-50 items-center justify-center p-4' : 'bg-white'}`}>
+          <div className={`flex-1 flex flex-col overflow-hidden ${deviceMode === 'mobile' ? 'bg-gray-50 items-center justify-center p-4' : 'bg-white'}`}>
             {deviceMode === 'mobile' ? (
               <div 
-                className="max-w-[375px] mx-auto shadow-2xl border-8 border-gray-900 rounded-[2.5rem]"
+                className="w-[375px] mx-auto shadow-2xl border-[6px] border-gray-900 rounded-[2.5rem] overflow-hidden"
                 style={{
                   boxShadow: '0 0 0 1px rgba(0,0,0,0.05), 0 0 80px rgba(0,0,0,0.2)',
-                  maxHeight: 'min(844px, 95vh)'
+                  height: '812px'
                 }}
               >
-                <div className="h-[844px] overflow-hidden rounded-[2rem]">
+                <div className="h-full w-[363px] overflow-hidden flex">
                   <CustomerFlowExecutor
                     flowNodes={demoFlowNodes}
                     flowEdges={demoFlowEdges}
@@ -211,7 +175,7 @@ export default function Home() {
                 </div>
               </div>
             ) : (
-              <div className="flex-1 w-full">
+              <div className="flex-1 w-full h-full overflow-hidden">
                 <CustomerFlowExecutor
                   flowNodes={demoFlowNodes}
                   flowEdges={demoFlowEdges}
